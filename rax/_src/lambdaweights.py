@@ -34,6 +34,7 @@ from typing import Callable, Optional
 
 import jax.numpy as jnp
 from rax._src import metrics
+from rax._src import segment_utils
 from rax._src import types
 from rax._src import utils
 
@@ -119,6 +120,10 @@ def _generic_dcg_lambdaweight(
         discount_fn=discount_fn,
         reduce_fn=None,
     )
+    if segments is not None:
+      # `dcg_metric(..., reduce_fn=None)` zeros out non-first items in each
+      # segment; broadcast each segment's ideal DCG to all items in the segment.
+      ideal_dcg = segment_utils.segment_sum(ideal_dcg, segments, where=where)
     ideal_dcg = jnp.where(ideal_dcg == 0.0, 1.0, ideal_dcg)
     if segments is None:
       ideal_dcg = jnp.expand_dims(ideal_dcg, -1)

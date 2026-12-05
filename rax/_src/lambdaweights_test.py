@@ -268,6 +268,35 @@ class LambdaweightsTest(parameterized.TestCase):
     )
 
   @parameterized.parameters([
+      lambdaweights.dcg_lambdaweight,
+      lambdaweights.dcg2_lambdaweight,
+  ])
+  def test_normalized_lambdaweights_with_segments(self, lambdaweight_fn):
+    # Use equal-sized lists so the `list_size` scaling matches between the
+    # padded and segmented inputs.
+    scores = jnp.array([[0.0, 1.0, 2.0], [0.5, 1.5, 1.0]])
+    labels = jnp.array([[0.0, 2.0, 1.0], [0.0, 1.0, 2.0]])
+    nonseg_result = jnp.concatenate([
+        lambdaweight_fn(scores[0], labels[0], normalize=True),
+        lambdaweight_fn(scores[1], labels[1], normalize=True),
+    ])
+
+    seg_scores = jnp.reshape(scores, (-1,))
+    seg_labels = jnp.reshape(labels, (-1,))
+    segments = jnp.array([1, 1, 1, 2, 2, 2])
+    seg_result = lambdaweight_fn(
+        seg_scores, seg_labels, segments=segments, normalize=True
+    )
+    # Segmented results are [6 * 6] pairs scaled by list_size=6, while each
+    # per-list result is [3 * 3] pairs scaled by list_size=3.
+    seg_result = jnp.reshape(seg_result, (6, 6)) / 2.0
+    expected = jnp.zeros((6, 6))
+    expected = expected.at[:3, :3].set(jnp.reshape(nonseg_result[:9], (3, 3)))
+    expected = expected.at[3:, 3:].set(jnp.reshape(nonseg_result[9:], (3, 3)))
+
+    np.testing.assert_allclose(seg_result, expected, rtol=1e-5, atol=1e-7)
+
+  @parameterized.parameters([
       lambdaweights.labeldiff_lambdaweight,
       lambdaweights.dcg_lambdaweight,
       lambdaweights.dcg2_lambdaweight,
