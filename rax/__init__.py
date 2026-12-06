@@ -19,6 +19,7 @@ from rax import utils
 from rax._src.lambdaweights import dcg2_lambdaweight
 from rax._src.lambdaweights import dcg_lambdaweight
 from rax._src.lambdaweights import labeldiff_lambdaweight
+from rax._src.losses import lambda_loss
 from rax._src.losses import listmle_loss
 from rax._src.losses import pairwise_hinge_loss
 from rax._src.losses import pairwise_logistic_loss
@@ -48,6 +49,7 @@ __all__ = [
     "dcg2_lambdaweight",
     "dcg_lambdaweight",
     "labeldiff_lambdaweight",
+    "lambda_loss",
     "listmle_loss",
     "pairwise_hinge_loss",
     "pairwise_logistic_loss",

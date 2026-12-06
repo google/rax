@@ -297,6 +297,21 @@ class LambdaweightsTest(parameterized.TestCase):
     np.testing.assert_allclose(seg_result, expected, rtol=1e-5, atol=1e-7)
 
   @parameterized.parameters([
+      lambdaweights.dcg_lambdaweight,
+      lambdaweights.dcg2_lambdaweight,
+  ])
+  def test_lambdaweights_without_list_size_scaling(self, lambdaweight_fn):
+    scores = jnp.array([0.0, 1.0, 2.0, 3.0])
+    labels = jnp.array([0.0, 2.0, 1.0, 0.0])
+
+    scaled = lambdaweight_fn(scores, labels, normalize=True)
+    unscaled = lambdaweight_fn(
+        scores, labels, normalize=True, scale_by_list_size=False
+    )
+
+    np.testing.assert_allclose(unscaled * 4.0, scaled, rtol=1e-6)
+
+  @parameterized.parameters([
       lambdaweights.labeldiff_lambdaweight,
       lambdaweights.dcg_lambdaweight,
       lambdaweights.dcg2_lambdaweight,

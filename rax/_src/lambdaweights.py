@@ -156,6 +156,7 @@ def dcg_lambdaweight(
     normalize: bool = False,
     gain_fn: Callable[[Array], Array] = metrics.default_gain_fn,
     discount_fn: Callable[[Array], Array] = metrics.default_discount_fn,
+    scale_by_list_size: bool = True,
 ) -> Array:
   r"""DCG lambdaweights.
 
@@ -183,6 +184,9 @@ def dcg_lambdaweight(
     normalize: Whether to use the normalized DCG formulation.
     gain_fn: A function mapping labels to gain values.
     discount_fn: A function mapping ranks to discount values.
+    scale_by_list_size: Whether to multiply lambdaweights by ``list_size``
+      (``scores.shape[-1]``) for compatibility with unweighted pair-mean
+      reduction. Set to ``False`` when using weight-normalized reduction.
 
   Returns:
     DCG lambdaweights.
@@ -197,11 +201,11 @@ def dcg_lambdaweight(
     discounts_abs_diffs = jnp.abs(utils.compute_pairs(discounts, operator.sub))
     discounts_abs_diffs = jnp.where(valid_pairs, discounts_abs_diffs, 0.0)
 
-    # Scale up the lambdaweights by the constant list size to avoid too small
-    # values.
-    weight_scalar = ranks.shape[-1]
-
-    return discounts_abs_diffs * weight_scalar
+    if scale_by_list_size:
+      # Scale up the lambdaweights by the constant list size to avoid too small
+      # values under unweighted pair-mean reduction.
+      return discounts_abs_diffs * ranks.shape[-1]
+    return discounts_abs_diffs
 
   return _generic_dcg_lambdaweight(
       scores,
@@ -229,6 +233,7 @@ def dcg2_lambdaweight(
     gain_fn: Callable[[Array], Array] = metrics.default_gain_fn,
     discount_fn: Callable[[Array], Array] = metrics.default_discount_fn,
     light_discount: bool = False,
+    scale_by_list_size: bool = True,
 ) -> Array:
   r"""DCG v2 ("lambdaloss") lambdaweights.
 
@@ -264,6 +269,9 @@ def dcg2_lambdaweight(
     gain_fn: A function mapping labels to gain values.
     discount_fn: A function mapping ranks to discount values.
     light_discount: If ``True``, make the position discount light as above.
+    scale_by_list_size: Whether to multiply lambdaweights by ``list_size``
+      (``scores.shape[-1]``) for compatibility with unweighted pair-mean
+      reduction. Set to ``False`` when using weight-normalized reduction.
 
   Returns:
     DCG v2 ("lambdaloss") lambdaweights.
@@ -287,11 +295,11 @@ def dcg2_lambdaweight(
 
     discounts = jnp.where(valid_pairs, discounts, 0.0)
 
-    # Scale up the lambdaweights by the constant list size to avoid too small
-    # values.
-    weight_scalar = ranks.shape[-1]
-
-    return discounts * weight_scalar
+    if scale_by_list_size:
+      # Scale up the lambdaweights by the constant list size to avoid too small
+      # values under unweighted pair-mean reduction.
+      return discounts * ranks.shape[-1]
+    return discounts
 
   return _generic_dcg_lambdaweight(
       scores,

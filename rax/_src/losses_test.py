@@ -23,7 +23,6 @@ from absl.testing import parameterized
 import jax
 import jax.numpy as jnp
 import numpy as np
-
 import rax
 from rax._src import losses
 
@@ -32,6 +31,8 @@ exp = math.exp
 log = math.log
 logloss = lambda x: log(1.0 + exp(-x))
 sigmoid = lambda x: 1.0 / (1.0 + exp(-x))
+discount = lambda r: 1.0 / math.log2(r + 1.0)
+dcg2_discount = lambda d: abs(discount(d) - discount(d + 1))
 
 
 class LossesTest(parameterized.TestCase):
@@ -55,15 +56,20 @@ class LossesTest(parameterized.TestCase):
       },
       {
           "loss_fn": losses.poly1_softmax_loss,
-          "expected_value": -(
-              log(exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
-              + log(exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
-          ) + (
-              1.0
-              - (
-                  0.5 * exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))
-                  + 0.5
-                  * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+          "expected_value": (
+              -(
+                  log(exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  + log(exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+              )
+              + (
+                  1.0
+                  - (
+                      0.5
+                      * exp(2.0)
+                      / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))
+                      + 0.5
+                      * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  )
               )
           ),
       },
@@ -76,15 +82,21 @@ class LossesTest(parameterized.TestCase):
       },
       {
           "loss_fn": functools.partial(losses.poly1_softmax_loss, epsilon=0.1),
-          "expected_value": -(
-              log(exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
-              + log(exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
-          ) + 0.1 * (
-              1.0
-              - (
-                  0.5 * exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))
-                  + 0.5
-                  * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+          "expected_value": (
+              -(
+                  log(exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  + log(exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+              )
+              + 0.1
+              * (
+                  1.0
+                  - (
+                      0.5
+                      * exp(2.0)
+                      / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))
+                      + 0.5
+                      * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  )
               )
           ),
       },
@@ -99,6 +111,35 @@ class LossesTest(parameterized.TestCase):
               + logloss(1.0 - 3.0)
               + logloss(2.0 - 3.0)
               + logloss(2.0 - 0.0)
+          ),
+      },
+      {
+          "loss_fn": losses.lambda_loss,
+          "expected_value": (
+              (
+                  dcg2_discount(1) * (logloss(1.0 - 0.0) + logloss(2.0 - 3.0))
+                  + dcg2_discount(2) * (logloss(1.0 - 3.0) + logloss(2.0 - 0.0))
+              )
+              / (discount(1) + discount(2))
+          ),
+      },
+      {
+          "loss_fn": functools.partial(
+              losses.lambda_loss,
+              lambdaweight_fn=functools.partial(
+                  rax.dcg_lambdaweight,
+                  normalize=True,
+                  scale_by_list_size=False,
+              ),
+          ),
+          "expected_value": (
+              (
+                  abs(discount(3) - discount(4)) * logloss(1.0 - 0.0)
+                  + abs(discount(3) - discount(1)) * logloss(1.0 - 3.0)
+                  + abs(discount(2) - discount(1)) * logloss(2.0 - 3.0)
+                  + abs(discount(2) - discount(4)) * logloss(2.0 - 0.0)
+              )
+              / (discount(1) + discount(2))
           ),
       },
       {
@@ -147,27 +188,39 @@ class LossesTest(parameterized.TestCase):
       },
       {
           "loss_fn": losses.pairwise_qr_loss,
-          "expected_value": 0.5 * (
-              ((1.0 - 0.0) - (1.0 - 0.0))
-              + ((1.0 - 0.0) - (1.0 - 3.0))
-              + ((1.0 - 0.0) - (2.0 - 3.0))
-          ) + 0.5 * (((2.0 - 0.0) - (1.0 - 0.0))),
+          "expected_value": (
+              0.5
+              * (
+                  ((1.0 - 0.0) - (1.0 - 0.0))
+                  + ((1.0 - 0.0) - (1.0 - 3.0))
+                  + ((1.0 - 0.0) - (2.0 - 3.0))
+              )
+              + 0.5 * (((2.0 - 0.0) - (1.0 - 0.0)))
+          ),
       },
       {
           "loss_fn": functools.partial(losses.pairwise_qr_loss, tau=1.0),
-          "expected_value": 1.0 * (
-              ((1.0 - 0.0) - (1.0 - 0.0))
-              + ((1.0 - 0.0) - (1.0 - 3.0))
-              + ((1.0 - 0.0) - (2.0 - 3.0))
-          ) + 0.0 * (((2.0 - 0.0) - (1.0 - 0.0))),
+          "expected_value": (
+              1.0
+              * (
+                  ((1.0 - 0.0) - (1.0 - 0.0))
+                  + ((1.0 - 0.0) - (1.0 - 3.0))
+                  + ((1.0 - 0.0) - (2.0 - 3.0))
+              )
+              + 0.0 * (((2.0 - 0.0) - (1.0 - 0.0)))
+          ),
       },
       {
           "loss_fn": functools.partial(losses.pairwise_qr_loss, squared=True),
-          "expected_value": 0.5 * (
-              ((1.0 - 0.0) - (1.0 - 0.0)) ** 2
-              + ((1.0 - 0.0) - (1.0 - 3.0)) ** 2
-              + ((1.0 - 0.0) - (2.0 - 3.0)) ** 2
-          ) + 0.5 * (((2.0 - 0.0) - (1.0 - 0.0)) ** 2),
+          "expected_value": (
+              0.5
+              * (
+                  ((1.0 - 0.0) - (1.0 - 0.0)) ** 2
+                  + ((1.0 - 0.0) - (1.0 - 3.0)) ** 2
+                  + ((1.0 - 0.0) - (2.0 - 3.0)) ** 2
+              )
+              + 0.5 * (((2.0 - 0.0) - (1.0 - 0.0)) ** 2)
+          ),
       },
   ])
   def test_computes_loss_value(self, loss_fn, expected_value):
@@ -209,6 +262,14 @@ class LossesTest(parameterized.TestCase):
           "expected_value": 2.1e26 + 2.1e26,
       },
       {
+          "loss_fn": losses.lambda_loss,
+          "expected_value": (
+              2.1e26
+              * (dcg2_discount(1) + dcg2_discount(2))
+              / (discount(1) + discount(2))
+          ),
+      },
+      {
           "loss_fn": losses.pairwise_soft_zero_one_loss,
           "expected_value": 1.0 + 1.0,
       },
@@ -244,10 +305,17 @@ class LossesTest(parameterized.TestCase):
       },
       {
           "loss_fn": losses.pairwise_qr_loss,
-          "expected_value": 0.5 * (
-              ((1.0 - 0.0) - (-2.1e26 - 0.0)) + ((1.0 - 0.0) - (-2.1e26 - 42.0))
-          ) + 0.5 * (
-              ((3.4e37 - 0.0) - (1.0 - 0.0)) + ((3.4e37 - 42.0) - (1.0 - 0.0))
+          "expected_value": (
+              0.5
+              * (
+                  ((1.0 - 0.0) - (-2.1e26 - 0.0))
+                  + ((1.0 - 0.0) - (-2.1e26 - 42.0))
+              )
+              + 0.5
+              * (
+                  ((3.4e37 - 0.0) - (1.0 - 0.0))
+                  + ((3.4e37 - 42.0) - (1.0 - 0.0))
+              )
           ),
       },
   ])
@@ -272,16 +340,24 @@ class LossesTest(parameterized.TestCase):
       },
       {
           "loss_fn": losses.poly1_softmax_loss,
-          "expected_value": 1.0 - sum([
-              0.25 * (exp(0.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
-              0.25 * (exp(3.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
-              0.25 * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
-              0.25 * (exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
-          ]),
+          "expected_value": (
+              1.0
+              - sum([
+                  0.25
+                  * (exp(0.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
+                  0.25
+                  * (exp(3.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
+                  0.25
+                  * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
+                  0.25
+                  * (exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))),
+              ])
+          ),
       },
       {"loss_fn": losses.unique_softmax_loss, "expected_value": 0.0},
       {"loss_fn": losses.pairwise_hinge_loss, "expected_value": 0.0},
       {"loss_fn": losses.pairwise_logistic_loss, "expected_value": 0.0},
+      {"loss_fn": losses.lambda_loss, "expected_value": 0.0},
       {
           "loss_fn": losses.pairwise_soft_zero_one_loss,
           "expected_value": 0.0,
@@ -341,19 +417,23 @@ class LossesTest(parameterized.TestCase):
       },
       {
           "loss_fn": losses.poly1_softmax_loss,
-          "expected_value": -(
-              2.0 * log(exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
-              + log(exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
-          ) + (
-              1.0
-              - (
+          "expected_value": (
+              -(
                   2.0
-                  / 3.0
-                  * exp(2.0)
-                  / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))
-                  + 1.0
-                  / 3.0
-                  * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  * log(exp(2.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  + log(exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+              )
+              + (
+                  1.0
+                  - (
+                      2.0
+                      / 3.0
+                      * exp(2.0)
+                      / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0))
+                      + 1.0
+                      / 3.0
+                      * (exp(1.0) / (exp(0.0) + exp(3.0) + exp(1.0) + exp(2.0)))
+                  )
               )
           ),
       },
@@ -368,6 +448,18 @@ class LossesTest(parameterized.TestCase):
       {
           "loss_fn": losses.pairwise_logistic_loss,
           "expected_value": 5.320569,
+      },
+      {
+          "loss_fn": losses.lambda_loss,
+          "expected_value": (
+              (
+                  dcg2_discount(1)
+                  * (2.0 * logloss(2.0 - 3.0) + logloss(1.0 - 0.0))
+                  + dcg2_discount(2)
+                  * (2.0 * logloss(2.0 - 0.0) + logloss(1.0 - 3.0))
+              )
+              / (discount(1) + discount(2))
+          ),
       },
       {
           "loss_fn": losses.pairwise_soft_zero_one_loss,
@@ -487,6 +579,18 @@ class LossesTest(parameterized.TestCase):
       ]
   }, {
       "loss_fn":
+          losses.lambda_loss,
+      "expected_value": [
+          (dcg2_discount(1) * (logloss(1. - 0.) + logloss(2. - 3.)) +
+           dcg2_discount(2) * (logloss(1. - 3.) + logloss(2. - 0.))) /
+          (discount(1) + discount(2)),
+          (dcg2_discount(1) * (2. * logloss(3. - 4.) + 3. * logloss(3. - 2.)) +
+           dcg2_discount(2) * (3. * logloss(3. - 1.) + logloss(4. - 2.)) +
+           dcg2_discount(3) * logloss(4. - 1.)) /
+          (3. * discount(1) + discount(2))
+      ]
+  }, {
+      "loss_fn":
           losses.pointwise_sigmoid_loss,
       "expected_value": [
           -log(1. - sigmoid(0.)) - log(1. - sigmoid(3.)) - log(sigmoid(1.)) -
@@ -582,6 +686,15 @@ class LossesTest(parameterized.TestCase):
           "normalizer": 4.0,
       },
       {
+          "loss_fn": losses.lambda_loss,
+          "expected_value": [
+              dcg2_discount(1) * (logloss(2.0 - 1.0) + logloss(2.0 - 3.0)),
+              dcg2_discount(1) * logloss(1.5 - 1.0)
+              + dcg2_discount(2) * logloss(1.5 - 0.5),
+          ],
+          "normalizer": 3.0 * dcg2_discount(1) + dcg2_discount(2),
+      },
+      {
           "loss_fn": losses.pairwise_soft_zero_one_loss,
           "expected_value": [
               sigmoid(-(2.0 - 1.0)) + sigmoid(-(2.0 - 3.0)),
@@ -656,6 +769,7 @@ class LossesTest(parameterized.TestCase):
       {"loss_fn": losses.unique_softmax_loss, "expected_shape": (2,)},
       {"loss_fn": losses.pairwise_hinge_loss, "expected_shape": (2, 9)},
       {"loss_fn": losses.pairwise_logistic_loss, "expected_shape": (2, 9)},
+      {"loss_fn": losses.lambda_loss, "expected_shape": (2, 9)},
       {
           "loss_fn": losses.pairwise_soft_zero_one_loss,
           "expected_shape": (2, 9),
@@ -680,6 +794,16 @@ class LossesTest(parameterized.TestCase):
       losses.pointwise_sigmoid_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
+      functools.partial(
+          losses.lambda_loss,
+          lambdaweight_fn=functools.partial(
+              rax.dcg2_lambdaweight,
+              normalize=True,
+              scale_by_list_size=False,
+              topn=2,
+          ),
+      ),
       losses.pairwise_soft_zero_one_loss,
       losses.pairwise_mse_loss,
       losses.pairwise_qr_loss,
@@ -713,6 +837,7 @@ class LossesTest(parameterized.TestCase):
       losses.pointwise_sigmoid_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
       losses.pairwise_soft_zero_one_loss,
       losses.pairwise_mse_loss,
       losses.pairwise_qr_loss,
@@ -747,6 +872,13 @@ class LossesTest(parameterized.TestCase):
       losses.listmle_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
+      functools.partial(
+          losses.lambda_loss,
+          lambdaweight_fn=functools.partial(
+              rax.dcg_lambdaweight, normalize=True, scale_by_list_size=False
+          ),
+      ),
       losses.pairwise_soft_zero_one_loss,
       losses.pointwise_sigmoid_loss,
       losses.pointwise_mse_loss,
@@ -772,6 +904,7 @@ class LossesTest(parameterized.TestCase):
       losses.listmle_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
       losses.pairwise_soft_zero_one_loss,
       losses.pointwise_sigmoid_loss,
       losses.pointwise_mse_loss,
@@ -794,6 +927,7 @@ class LossesTest(parameterized.TestCase):
       losses.listmle_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
       losses.pairwise_soft_zero_one_loss,
       losses.pointwise_sigmoid_loss,
       losses.pointwise_mse_loss,
@@ -820,6 +954,7 @@ class LossesTest(parameterized.TestCase):
       losses.listmle_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
       losses.pairwise_soft_zero_one_loss,
       losses.pointwise_sigmoid_loss,
       losses.pointwise_mse_loss,
@@ -843,6 +978,7 @@ class LossesTest(parameterized.TestCase):
       losses.listmle_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
       losses.pairwise_soft_zero_one_loss,
       losses.pointwise_sigmoid_loss,
       losses.pointwise_mse_loss,
@@ -867,6 +1003,7 @@ class LossesTest(parameterized.TestCase):
       losses.listmle_loss,
       losses.pairwise_hinge_loss,
       losses.pairwise_logistic_loss,
+      losses.lambda_loss,
       losses.pairwise_soft_zero_one_loss,
       losses.pointwise_sigmoid_loss,
       losses.pointwise_mse_loss,
@@ -909,6 +1046,73 @@ class LossesTest(parameterized.TestCase):
     loss = losses.listmle_loss(scores, labels, segments=segments, topn=1)
     expected = losses.listmle_loss(list_scores, list_labels, topn=1)
     np.testing.assert_allclose(loss, expected, rtol=1e-5)
+
+  def test_lambda_loss_stops_gradient_through_lambdaweight_fn(self):
+    scores = jnp.asarray([1.0, 2.0, 0.5])
+    labels = jnp.asarray([0.0, 2.0, 1.0])
+
+    def score_dependent_lw(s, y, *, where=None, segments=None, weights=None):
+      del y, where, segments, weights
+      return jax.nn.sigmoid(s[:, None] - s[None, :]).reshape(-1)
+
+    grads = jax.grad(
+        lambda s: losses.lambda_loss(
+            s, labels, lambdaweight_fn=score_dependent_lw, reduce_fn=jnp.sum
+        )
+    )(scores)
+    fixed_weights = score_dependent_lw(scores, labels)
+    expected_grads = jax.grad(
+        lambda s: losses.lambda_loss(
+            s,
+            labels,
+            lambdaweight_fn=lambda *args, **kwargs: fixed_weights,
+            reduce_fn=jnp.sum,
+        )
+    )(scores)
+    np.testing.assert_allclose(grads, expected_grads, rtol=1e-5)
+
+  def test_lambda_loss_masked_inf_scores_produce_finite_grads(self):
+    scores = jnp.asarray([0.3, 1.9, -jnp.inf, 1.2, -jnp.inf])
+    labels = jnp.asarray([0.0, 1.0, 0.0, 2.0, 0.0])
+    where = jnp.asarray([True, True, False, True, False])
+
+    val, grads = jax.value_and_grad(
+        lambda s: losses.lambda_loss(s, labels, where=where)
+    )(scores)
+    expected_val, expected_grads = jax.value_and_grad(
+        lambda s: losses.lambda_loss(s, labels[where])
+    )(scores[where])
+
+    np.testing.assert_allclose(val, expected_val, rtol=1e-5)
+    self.assertTrue(jnp.all(jnp.isfinite(grads)))
+    np.testing.assert_allclose(grads[where], expected_grads, rtol=1e-5)
+    np.testing.assert_allclose(grads[~where], 0.0)
+
+  @parameterized.parameters(jnp.mean, jnp.sum, None)
+  def test_lambda_loss_preserves_valid_nan_and_ignores_masked_nan(
+      self, reduce_fn
+  ):
+    labels = jnp.asarray([0.0, 1.0, 2.0])
+    where = jnp.asarray([True, True, False])
+
+    # Valid NaN propagates even when lambdaweights are all zero.
+    zero_lw = lambda s, y, **kwargs: jnp.zeros((s.shape[-1] ** 2,))
+    nan_scores = jnp.asarray([jnp.nan, 1.0, 2.0])
+    out = losses.lambda_loss(
+        nan_scores,
+        labels,
+        where=where,
+        lambdaweight_fn=zero_lw,
+        reduce_fn=reduce_fn,
+    )
+    self.assertTrue(jnp.any(jnp.isnan(out)))
+
+    # Masked NaN is ignored.
+    masked_nan_scores = jnp.asarray([0.5, 1.0, jnp.nan])
+    masked_out = losses.lambda_loss(
+        masked_nan_scores, labels, where=where, reduce_fn=reduce_fn
+    )
+    self.assertTrue(jnp.all(jnp.isfinite(masked_out)))
 
 
 def load_tests(loader, tests, ignore):

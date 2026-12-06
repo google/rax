@@ -56,11 +56,13 @@ transformations such as :func:`jax.grad` or :func:`jax.value_and_grad`:
 [-0.37764, 0.33262, 0.04502]
 """
 
+import functools
 import operator
 from typing import Callable, Optional
 
 import jax
 import jax.numpy as jnp
+from rax._src import lambdaweights
 from rax._src import metrics
 from rax._src import segment_utils
 from rax._src import types
@@ -563,6 +565,16 @@ def pairwise_hinge_loss(
   )
 
 
+def _logistic_pair_loss(
+    scores_diff: Array, labels_diff: Array
+) -> tuple[Array, Array]:
+  """Computes pairwise logistic losses and valid-pair mask."""
+  return (
+      jax.nn.relu(-scores_diff) + jnp.log1p(jnp.exp(-jnp.abs(scores_diff))),
+      labels_diff > 0,
+  )
+
+
 def pairwise_logistic_loss(
     scores: Array,
     labels: Array,
@@ -601,24 +613,139 @@ def pairwise_logistic_loss(
   Returns:
     The pairwise logistic loss.
   """
-
-  def _logistic_loss(
-      scores_diff: Array, labels_diff: Array
-  ) -> tuple[Array, Array]:
-    return (
-        jax.nn.relu(-scores_diff) + jnp.log1p(jnp.exp(-jnp.abs(scores_diff))),
-        labels_diff > 0,
-    )
-
   return pairwise_loss(
       scores,
       labels,
-      pair_loss_fn=_logistic_loss,
+      pair_loss_fn=_logistic_pair_loss,
       where=where,
       segments=segments,
       weights=weights,
       lambdaweight_fn=lambdaweight_fn,
       reduce_fn=reduce_fn,
+  )
+
+
+_DEFAULT_LAMBDAWEIGHT_FN: LambdaweightFn = functools.partial(
+    lambdaweights.dcg2_lambdaweight,
+    normalize=True,
+    scale_by_list_size=False,
+)
+
+
+def lambda_loss(
+    scores: Array,
+    labels: Array,
+    *,
+    where: Optional[Array] = None,
+    segments: Optional[Array] = None,
+    weights: Optional[Array] = None,
+    lambdaweight_fn: LambdaweightFn = _DEFAULT_LAMBDAWEIGHT_FN,
+    reduce_fn: Optional[ReduceFn] = jnp.mean,
+) -> Array:
+  r"""LambdaLoss with weight-normalized scalar reduction.
+
+  Simplifies LambdaLoss :cite:p:`wang2018lambdaloss` usage by combining
+  pairwise logistic loss with stop-gradient lambdaweights (normalized DCG2
+  without list-size scaling by default) and applying weight-normalized
+  reduction:
+
+  - When ``reduce_fn`` is :func:`jax.numpy.mean`, returns the weight-normalized
+    scalar ``sum(w_ij * loss_ij) / sum(w_ij)`` over valid pairs (or ``0.0`` if
+    total weight is zero), making the loss scale invariant to padding length and
+    segment packing.
+  - When ``reduce_fn`` is :func:`jax.numpy.sum`, returns ``sum(w_ij * loss_ij)``
+    over valid pairs.
+  - When ``reduce_fn`` is ``None``, returns the unreduced weighted pair losses
+    of shape ``[..., list_size * list_size]`` with invalid pairs set to ``0.0``.
+
+  Custom lambdaweight configurations can be composed with
+  :func:`functools.partial`, for example::
+
+    rax.lambda_loss(
+        scores,
+        labels,
+        lambdaweight_fn=functools.partial(
+            rax.dcg2_lambdaweight,
+            normalize=True,
+            scale_by_list_size=False,
+            topn=10,
+        ),
+    )
+
+  Args:
+    scores: A ``[..., list_size]``-:class:`~jax.Array`, indicating the score of
+      each item.
+    labels: A ``[..., list_size]``-:class:`~jax.Array`, indicating the relevance
+      label for each item.
+    where: An optional ``[..., list_size]``-:class:`~jax.Array`, indicating
+      which items are valid for computing the loss. Items for which this is
+      False will be ignored when computing the loss.
+    segments: An optional ``[..., list_size]``-:class:`~jax.Array`, indicating
+      segments within each list. The loss will only be computed on items that
+      share the same segment.
+    weights: An optional ``[..., list_size]``-:class:`~jax.Array`, indicating
+      the weight for each item.
+    lambdaweight_fn: A function that outputs lambdaweights. Defaults to
+      :func:`~rax.dcg2_lambdaweight` with ``normalize=True`` and
+      ``scale_by_list_size=False``.
+    reduce_fn: An optional function that reduces the loss values. Can be
+      :func:`jax.numpy.mean` (weight-normalized mean), :func:`jax.numpy.sum`, or
+      ``None`` for unreduced weighted pair losses.
+
+  Returns:
+    The weighted scalar loss when ``reduce_fn`` is specified, or unreduced
+    weighted pair losses of shape ``[..., list_size * list_size]`` when
+    ``reduce_fn`` is ``None``.
+  """
+  # Zero out masked scores before pairing so that padded `-inf` scores do not
+  # produce `inf - inf = NaN` pair differences (and NaN gradients).
+  safe_scores = scores if where is None else jnp.where(where, scores, 0.0)
+  scores_diff = utils.compute_pairs(safe_scores, operator.sub)
+  labels_diff = utils.compute_pairs(labels, operator.sub)
+  pair_losses, valid_pairs = _logistic_pair_loss(scores_diff, labels_diff)
+
+  if where is not None:
+    valid_pairs &= utils.compute_pairs(where, operator.and_)
+
+  if segments is not None:
+    valid_pairs &= utils.compute_pairs(segments, operator.eq)
+
+  pair_weights = jax.lax.stop_gradient(
+      lambdaweight_fn(
+          safe_scores, labels, where=where, segments=segments, weights=None
+      )
+  )
+
+  if weights is not None:
+    pair_weights = pair_weights * utils.compute_pairs(weights, lambda x, y: x)
+
+  effective_weights = jnp.where(valid_pairs, pair_weights, 0.0)
+  active_pairs = valid_pairs & (
+      (effective_weights != 0.0) | jnp.isnan(pair_losses)
+  )
+  weighted_pair_losses = (
+      jnp.where(active_pairs, pair_losses, 0.0) * effective_weights
+  )
+
+  effective_reduce_fn = reduce_fn
+  if reduce_fn is jnp.mean:
+
+    def _weighted_mean(values: Array, where: Optional[Array] = None) -> Array:
+      weighted_sum = jnp.sum(values, where=where)
+      total_weight = jnp.sum(effective_weights, where=where)
+      safe_total_weight = jnp.where(total_weight != 0.0, total_weight, 1.0)
+      output = jnp.where(
+          total_weight != 0.0, weighted_sum / safe_total_weight, 0.0
+      )
+      is_valid = jnp.logical_not(jnp.isnan(weighted_sum)) & jnp.logical_not(
+          jnp.isnan(total_weight)
+      )
+      return jnp.where(is_valid, output, jnp.nan)
+
+    effective_reduce_fn = _weighted_mean
+
+  return utils.safe_reduce(
+      weighted_pair_losses, where=valid_pairs, reduce_fn=effective_reduce_fn
   )
 
 
