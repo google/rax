@@ -1,4 +1,6 @@
 tensorflow>=2.9.0
+# Remove once TensorFlow ships tensorflow/tensorflow#131183.
+numpy<2.6
 tensorflow-datasets>=4
 flax>=0.3
 optax>=0.1
