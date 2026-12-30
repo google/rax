@@ -233,7 +233,10 @@ def poly1_softmax_loss(
   # For lists where all items are masked, this sets pt to 1 so that the term
   # (1 - pt) is set to 0 for the loss computation.
   if where is not None:
-    pt = jnp.where(jnp.all(jnp.logical_not(where), axis=-1), 1.0, pt)
+    all_masked = jnp.all(
+        jnp.logical_not(where), axis=-1, keepdims=segments is not None
+    )
+    pt = jnp.where(all_masked, 1.0, pt)
 
   # In the segmented case, values retain their list dimension. This constructs
   # a mask so that only the first item per segment is used in reduce_fn.

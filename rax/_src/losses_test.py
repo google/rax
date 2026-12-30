@@ -1022,6 +1022,23 @@ class LossesTest(parameterized.TestCase):
 
     np.testing.assert_allclose(output, expected)
 
+  @parameterized.parameters(2, 4)
+  def test_poly1_softmax_loss_with_masked_segmented_batch(self, batch_size):
+    scores = jnp.zeros((batch_size, 4))
+    labels = jnp.tile(jnp.asarray([1.0, 0.0, 1.0, 0.0]), (batch_size, 1))
+    segments = jnp.tile(jnp.asarray([0, 0, 1, 1]), (batch_size, 1))
+    where = jnp.ones_like(scores, dtype=jnp.bool_).at[0].set(False)
+
+    loss, grads = jax.value_and_grad(losses.poly1_softmax_loss)(
+        scores, labels, segments=segments, where=where, reduce_fn=jnp.sum
+    )
+
+    # Each unmasked segment has target probability 1/2 at equal scores.
+    expected = 2 * (batch_size - 1) * (log(2.0) + 0.5)
+    np.testing.assert_allclose(loss, expected, rtol=1e-6)
+    np.testing.assert_allclose(grads[0], 0.0)
+    np.testing.assert_allclose(grads[1:], 0.75 - 1.5 * labels[1:])
+
   def test_listmle_loss_with_topn(self):
     scores = jnp.asarray([0.0, 3.0, 1.0, 2.0])
     labels = jnp.asarray([0.0, 0.0, 2.0, 1.0])
